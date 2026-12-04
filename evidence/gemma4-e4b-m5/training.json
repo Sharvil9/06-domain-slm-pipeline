@@ -1,0 +1,82 @@
+{
+  "adapter_bytes": 180728,
+  "adapter_config": {
+    "fine_tune_type": "lora",
+    "lora_parameters": {
+      "dropout": 0.0,
+      "keys": [
+        "self_attn.q_proj"
+      ],
+      "rank": 4,
+      "scale": 8.0
+    },
+    "num_layers": 2
+  },
+  "adapter_config_sha256": "19bc4347661bfd602844734205ab7f29d9b82a271bc6f190475ea230b31a1a88",
+  "adapter_file_sha256": "f71198d6db4a3b11f0da8ad56dbe9c828e3c6603be97b5c0f19384c19f7fed60",
+  "adapter_tensors_after_sha256": "261a3e2e15e819a0a7d6ffe5bcb6cc56496cfa89ea345fd2d9ce4bf179f448ed",
+  "adapter_tensors_before_sha256": "e27e34b5cd14fe67907d43ca68f127541183eb6a7df9ba37a4e83b919fc49d9c",
+  "base_conversion_sha256": "9a0fde9bb13be9ffeab6aaeba39b4241b16bdfa605c13ee35acecbb38b6f5d25",
+  "base_target_types": {
+    "language_model.model.layers.40.self_attn.q_proj": "QuantizedLinear",
+    "language_model.model.layers.41.self_attn.q_proj": "QuantizedLinear"
+  },
+  "batch_size": 1,
+  "dataset_manifest_sha256": "412bc35c89b983c0e3ccb053b3012ee50ec84b7cc6730fa850a9a843a58a4dc2",
+  "frozen_after_sha256": "c49356de36405880e22126e752204dc7e8045ebc51b2bacdfaf087eb1850445d",
+  "frozen_before_sha256": "c49356de36405880e22126e752204dc7e8045ebc51b2bacdfaf087eb1850445d",
+  "frozen_tensors": 1355,
+  "learning_rate": 0.0001,
+  "max_length": 256,
+  "optimizer": "Adam",
+  "runtime": {
+    "architecture": "arm64",
+    "device": "Apple M5",
+    "duration_seconds": 20.389,
+    "macos": "27.2.1",
+    "metal_recommended_working_set_bytes": 19069665280,
+    "mlx_peak_bytes": 4549325252,
+    "packages": {
+      "huggingface-hub": "2.5.0",
+      "mlx": "0.32.2",
+      "mlx-lm": "0.32.2",
+      "mlx-metal": "0.32.2",
+      "transformers": "5.26.0"
+    },
+    "pid": 79138,
+    "process_peak_rss_bytes": 5406097408,
+    "python": "3.12.13",
+    "unified_memory_bytes": 25769803776
+  },
+  "seed": 42,
+  "steps": [
+    {
+      "adapter_sha256": "2731a30267a807210e6d8ecaa50b66c8b2c4b47bd624a12f3e7bc876b99374de",
+      "example_id": "8e27f590548d60fe65e25a9bcbf454376cbaa2530026b1b8cc550edcb140e594",
+      "gradient_l2": 1.9745325211266322,
+      "loss": 1.0382640361785889,
+      "masked_prompt_tokens": 67,
+      "step": 1,
+      "supervised_text": "SELECT SUM(fee_cents) FROM appointments<turn|>\n",
+      "supervised_tokens": 11
+    },
+    {
+      "adapter_sha256": "261a3e2e15e819a0a7d6ffe5bcb6cc56496cfa89ea345fd2d9ce4bf179f448ed",
+      "example_id": "c8f1bb0a84501827287ddea7c7d866538b38e53b7136dcedaab42462503edfd1",
+      "gradient_l2": 1.6783937084584075,
+      "loss": 0.7936562895774841,
+      "masked_prompt_tokens": 64,
+      "step": 2,
+      "supervised_text": "SELECT COUNT(*) FROM appointments WHERE status = 'scheduled'<turn|>\n",
+      "supervised_tokens": 13
+    }
+  ],
+  "train_jsonl_sha256": "74274244811ce6c939a7b34b261238d3fe200812b1fcf5c178b66c2023a006f9",
+  "trainable_names": [
+    "language_model.model.layers.40.self_attn.q_proj.lora_a",
+    "language_model.model.layers.40.self_attn.q_proj.lora_b",
+    "language_model.model.layers.41.self_attn.q_proj.lora_a",
+    "language_model.model.layers.41.self_attn.q_proj.lora_b"
+  ],
+  "trainable_parameters": 45056
+}

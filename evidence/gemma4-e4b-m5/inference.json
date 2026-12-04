@@ -1,0 +1,30 @@
+{
+  "decoding": "greedy",
+  "example_id": "8e27f590548d60fe65e25a9bcbf454376cbaa2530026b1b8cc550edcb140e594",
+  "finish_reason": "stop",
+  "generated_tokens": 15,
+  "max_tokens": 64,
+  "prediction": "```sqlite\nSELECT SUM(fee_cents) FROM appointments\n```",
+  "prompt": "Translate the question into one SQLite SELECT statement. Return SQL only.\n\nSchema:\nCREATE TABLE \"appointments\" (\"id\" INTEGER, \"patient_id\" TEXT, \"status\" TEXT, \"fee_cents\" INTEGER);\n\nQuestion: What is the total appointment fee in cents?",
+  "reloaded_adapter_tensors_sha256": "261a3e2e15e819a0a7d6ffe5bcb6cc56496cfa89ea345fd2d9ce4bf179f448ed",
+  "runtime": {
+    "architecture": "arm64",
+    "device": "Apple M5",
+    "duration_seconds": 9.123,
+    "macos": "27.2.1",
+    "metal_recommended_working_set_bytes": 19069665280,
+    "mlx_peak_bytes": 4335298732,
+    "packages": {
+      "huggingface-hub": "2.5.0",
+      "mlx": "0.32.2",
+      "mlx-lm": "0.32.2",
+      "mlx-metal": "0.32.2",
+      "transformers": "5.26.0"
+    },
+    "pid": 79151,
+    "process_peak_rss_bytes": 5403508736,
+    "python": "3.12.13",
+    "unified_memory_bytes": 25769803776
+  },
+  "training_receipt_sha256": "dc116405ddbc322bdb235506bcfe3dc8c9012425c0369668c1f0ac4798e5fa1f"
+}

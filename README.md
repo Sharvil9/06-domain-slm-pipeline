@@ -2,7 +2,7 @@
 
 A fresh rebuild of a configuration-driven pipeline for adapting small language models to domain tasks. The intended workflow covers dataset preparation, genuine parameter-efficient fine-tuning, matched baseline evaluation, quality gates, experiment records, and local inference.
 
-This rebuild currently supports dataset preparation. No model training or evaluation has been run in this rebuild. Previous experiment artifacts and their Git history were not recovered into this workspace.
+This rebuild includes dataset preparation and a bounded Gemma 4 LoRA training smoke test. Previous experiment artifacts and their Git history were not recovered into this workspace.
 
 ## Requirements and checks
 
@@ -52,15 +52,64 @@ python3 -m json.tool outputs/text2sql-sample/manifest.json
 
 It validates every reference query against its declared expected rows using a fresh in-memory SQLite database. SQLite authorizer rules allow reads from declared tables and deny writes, schema changes, attachment, and other actions; query execution has instruction, time, row, and output-size bounds. All examples from one database stay in one split. Outputs contain only the prompt, SQL target, and a hash of the expected result; they do not include expected rows. The manifest records provenance, source/configuration hashes, split database IDs, and reference-validation counts. This fixture is synthetic and is not a final evaluation set. The output directory must not already exist.
 
+## Run the Gemma 4 backend smoke test
+
+Use native Apple Silicon macOS, CPython 3.12, and `uv`. Allow disk space for
+the official 16 GB download, MLX conversion, and caches. Run each model
+command after the preceding one exits. Use new base and run directories for
+a repeat.
+
+```sh
+UV_CACHE_DIR=.cache/uv uv venv --python 3.12 .venv-gemma4
+UV_CACHE_DIR=.cache/uv uv pip sync --python .venv-gemma4/bin/python requirements-gemma-smoke.txt
+make PYTHON=.venv-gemma4/bin/python doctor
+make PYTHON=.venv-gemma4/bin/python sql-demo
+
+revision=ee0ef6023621cff504d758262d4e04895a5af4a2
+HF_HOME=.cache/huggingface HF_HUB_DISABLE_IMPLICIT_TOKEN=1 \
+  .venv-gemma4/bin/hf download google/gemma-4-E4B-it --revision "$revision" \
+  --include='*.safetensors' --include='*.json' --include='*.jinja' --include='*.model'
+snapshot=".cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/$revision"
+base=artifacts/gemma4-e4b-4bit
+run=outputs/gemma4-smoke
+data=outputs/text2sql-sample/train.jsonl
+export PYTHONPATH=src HF_HUB_OFFLINE=1
+.venv-gemma4/bin/python -m domain_slm.gemma_smoke convert "$snapshot" "$base"
+.venv-gemma4/bin/python -m domain_slm.gemma_smoke train "$base" "$data" "$run"
+.venv-gemma4/bin/python -m domain_slm.gemma_smoke infer "$base" "$data" "$run"
+```
+
+Conversion checks the pinned checkpoint, tokenizer, chat template, and
+configuration hashes before building the text-only 4-bit model. If the
+Hub download fails during Xet reconstruction, retry with
+`HF_HUB_DISABLE_XET=1`, or supply the verified files from the same revision
+in a local snapshot directory named after the revision. Training uses two examples from
+the synthetic SQL training split. It checks the chat-template token boundary,
+runs two Adam updates, compares frozen tensor hashes, and saves an MLX-LM
+adapter. The separate inference invocation verifies the model and adapter
+hashes, reloads the adapter, and generates text from a training prompt.
+The conversion, training, and inference commands each write a JSON receipt.
+The generated text and training losses demonstrate backend mechanics.
+Generalization and SQL accuracy require a separate benchmark.
+
+The [M5 execution receipts](evidence/gemma4-e4b-m5/) record the checkpoint
+and adapter hashes, two real Adam updates, identical frozen-parameter
+hashes, and a fresh-process reload that generated the requested SQL inside
+a Markdown fence. On macOS 27.2.1 with Python 3.12.13 and MLX/MLX-LM 0.32.2,
+the measured MLX peaks were 10.39 GiB during conversion, 4.24 GiB during
+training, and 4.04 GiB during inference.
+
 ## Layout
 
 - `src/domain_slm/` — pipeline implementation.
 - `tests/` — automated checks.
 - `data/` — small, clearly identified sample data.
 - `configs/` — task, input, and split configuration.
+- `evidence/` — compact verification receipts.
 - `outputs/` — local generated output, excluded from Git.
 - `.github/workflows/` — basic continuous integration.
 
-Future training will use real pretrained weights and adapters. Large datasets, generated artifacts, model weights, credentials, and virtual environments stay outside Git. See `AGENTS.md` for engineering constraints.
+Large datasets, generated artifacts, model weights, credentials, and
+virtual environments stay outside Git. See `AGENTS.md` for engineering constraints.
 
-See [SPEC.md](SPEC.md) for the intended architecture and [PLAN.md](PLAN.md) for the verified rebuild milestones and current hardware blocker.
+See [SPEC.md](SPEC.md) for the architecture and [PLAN.md](PLAN.md) for the verified rebuild milestones.

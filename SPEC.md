@@ -2,17 +2,17 @@
 
 ## Purpose
 
-Build a reusable, configuration-driven pipeline for adapting a small language model to a narrow task using real parameter-efficient fine-tuning. Preparation, training, baseline and adapter evaluation, quality gates, experiment metadata, artifact registration, and local inference are separate responsibilities. The current implementation covers preparation only.
+Build a reusable, configuration-driven pipeline for adapting a small language model to a narrow task using real parameter-efficient fine-tuning. Preparation, training, baseline and adapter evaluation, quality gates, experiment metadata, artifact registration, and local inference are separate responsibilities. The verified implementation covers preparation and a minimal backend proof.
 
 ## Initial data slice
 
-The included synthetic card-payment intent examples exercise JSONL ingestion, validation, normalized duplicate handling, label-stratified deterministic splits, and artifact fingerprints. They do not represent BANKING77 or an independently verified benchmark. Prepared message records are not tokenized training inputs; the model's actual chat template and assistant-only loss mask must be verified before optimization. A real training run requires appropriately licensed, provenance-tracked data and a genuinely held-out test set.
+The synthetic card-payment intent examples exercise JSONL ingestion, validation, normalized duplicate handling, label-stratified deterministic splits, and artifact fingerprints. The synthetic SQL fixture exercises database-level splitting and bounded reference validation. The backend smoke test uses two rows from its training split to verify Gemma's chat template, assistant-only supervision, and optimizer mechanics. The full experiment requires provenance-tracked Spider data and a held-out set of databases.
 
-## Intended model and backend
+## Model and backend
 
-The previously selected shared flagship checkpoint is `google/gemma-4-E4B-it` at revision `ee0ef6023621cff504d758262d4e04895a5af4a2`, with MLX-LM on Apple Silicon as the prospective backend. Pin and verify all framework versions, original weights, conversion provenance, tokenizer, and LoRA target modules in the rebuilt implementation. A quantized inference path does not establish training support. The earlier BANKING77 demonstration used a different Gemma 3 270M checkpoint; it must not be presented as an adapter for the flagship checkpoint.
+The checkpoint is `google/gemma-4-E4B-it` at revision `ee0ef6023621cff504d758262d4e04895a5af4a2`. MLX-LM converts the official checkpoint to a text model with 4-bit affine quantization and groups of 64. The smoke test applies rank-4 LoRA to the quantized query projections of decoder layers 40 and 41, with scale 8. Each Adam step uses one synthetic example and supervises the SQL completion and its turn delimiter. Training used learning rate 0.0001 and seed 42. The run verified two parameter updates, unchanged hashes for all 1,355 frozen tensors, and a matching adapter after reload in a separate process. See the [execution receipts](evidence/gemma4-e4b-m5/).
 
-The earlier execution artifacts and source were lost and are unavailable in this workspace. Prior reports about compatibility or performance are historical context, not evidence that this rebuild has passed those checks. This environment is Linux x86_64 with an 8 GiB memory limit; it cannot verify the intended Apple Metal execution path.
+The proof ran on an Apple M5 with 24 GiB unified memory, macOS 27.2.1, and CPython 3.12.13. The isolated environment used MLX and MLX-LM 0.32.2 with Metal. The previous Linux execution environment covered portable preparation checks. Earlier experiment artifacts and source remain unavailable.
 
 ## Acceptance requirements
 
