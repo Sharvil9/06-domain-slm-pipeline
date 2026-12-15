@@ -1,4 +1,4 @@
-"""Prepare small intent datasets. This command does not train a model."""
+"""Prepare domain datasets and verify sources; this command does not train."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -137,4 +137,8 @@ if __name__ == "__main__":
         from .sql_prepare import main as prepare_sql_main
 
         sys.exit(prepare_sql_main(sys.argv[2:]))
+    if sys.argv[1:2] == ["extract-spider"]:
+        from .spider_source import main as spider_source_main
+
+        sys.exit(spider_source_main(sys.argv[2:]))
     sys.exit(main())

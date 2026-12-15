@@ -2,7 +2,7 @@
 
 A fresh rebuild of a configuration-driven pipeline for adapting small language models to domain tasks. The intended workflow covers dataset preparation, genuine parameter-efficient fine-tuning, matched baseline evaluation, quality gates, experiment records, and local inference.
 
-This rebuild includes dataset preparation and a bounded Gemma 4 LoRA training smoke test. Previous experiment artifacts and their Git history were not recovered into this workspace.
+This rebuild includes synthetic preparation examples, official Spider 1.0 Text-to-SQL preparation, and a bounded Gemma 4 LoRA backend proof. The GitHub project history and backend receipts are preserved; the unrelated historical banking experiment artifacts were not recovered. No Spider fine-tuning run or task-quality result exists yet.
 
 ## Requirements and checks
 
@@ -51,6 +51,78 @@ python3 -m json.tool outputs/text2sql-sample/manifest.json
 ```
 
 It validates every reference query against its declared expected rows using a fresh in-memory SQLite database. SQLite authorizer rules allow reads from declared tables and deny writes, schema changes, attachment, and other actions; query execution has instruction, time, row, and output-size bounds. All examples from one database stay in one split. Outputs contain only the prompt, SQL target, and a hash of the expected result; they do not include expected rows. The manifest records provenance, source/configuration hashes, split database IDs, and reference-validation counts. This fixture is synthetic and is not a final evaluation set. The output directory must not already exist.
+
+## Prepare the official Spider 1.0 subset
+
+The [Yale Spider 1.0 page](https://yale-lily.github.io/spider) identifies the dataset version, CC BY-SA 4.0 terms, original citation, and the released test set. The pinned acquisition URL below is a revision-addressed mirror of Yale's Google Drive archive. Its [dataset card](https://huggingface.co/datasets/HAL-9001/spider-databases) records Yale provenance and the same archive SHA-256. The full archive hash and an independently retained official-source byte range were checked before extraction.
+
+Download and verify the archive once:
+
+```sh
+set -eu
+mkdir -p data/raw/spider1
+test ! -e data/raw/spider1/spider_data.zip
+curl --fail --location \
+  --output data/raw/spider1/spider_data.zip.part \
+  'https://huggingface.co/datasets/HAL-9001/spider-databases/resolve/4a01bbac6520cd35b216db9e1724e5e1ada60aa4/spider_data.zip'
+echo '00636695dabed6b5f4b8328a16b13e069a2f16591d5efcce57660669c85b121b  data/raw/spider1/spider_data.zip.part' | shasum -a 256 -c -
+mv data/raw/spider1/spider_data.zip.part data/raw/spider1/spider_data.zip
+```
+
+Using the verified `.venv-gemma4` Python from the backend proof, selectively extract and prepare the partitions:
+
+```sh
+make PYTHON=.venv-gemma4/bin/python spider-extract
+make PYTHON=.venv-gemma4/bin/python spider-prepare
+```
+
+Both commands refuse to overwrite existing directories. For another prepared run, set a new path such as `make PYTHON=.venv-gemma4/bin/python SPIDER_OUTPUT=outputs/spider1-sql-v3 spider-prepare`.
+
+The extractor checks the pinned archive, ZIP CRCs, expected official partition sizes, database isolation, member paths and extraction limits. It keeps only the 140 `train_spider` databases, 20 dev databases, 40 released-test databases, and required metadata. `train_others.json` contains 1,659 examples from six additional datasets cited separately by Spider's source README; it is recorded but left out of this Spider-authored subset. Raw data and extracted SQLite files stay under ignored `data/raw/`.
+
+The preparation command uses the already-converted local tokenizer for `google/gemma-4-E4B-it` revision `ee0ef6023621cff504d758262d4e04895a5af4a2`; it does not load model weights or train. It selects 800 train, 300 validation, and 400 final examples by deterministic database/complexity round-robin. The resulting split databases are disjoint: 117 train, 18 validation, and 36 final. The subset contains basic, intermediate, advanced, and compound local SQL-feature strata; these labels are not the official Spider hardness labels. The train subset covers filtering (363), aggregation (284), joins (215), grouping (167), ordering (161), limits (93), distinct (67), set operations (54), and subqueries (103); operation counts overlap.
+
+Every selected record preserves the source question and SQL, full SQLite table DDL, and Spider primary/foreign-key annotations. Reference SQL is checked with a bounded read-only connection. Selection excludes over-limit sequences instead of truncating them. Reproducible source IDs, file/database/config hashes, exclusion reasons, per-split metrics, tokenizer provenance, and preparation-code hashes are in the ignored run manifest and `exclusions.jsonl`.
+
+The verified run is `outputs/spider1-sql-v2/`, with manifest SHA-256 `f9852c4627049a4b6a012a46a462db580d0675808d33e48b8706230e1df1cf45`. All 1,500 selected reference queries passed validation and an independent re-execution; the assistant-only Gemma token masks were rechecked on all 1,500. Independent checks found no cross-split database, exact-question, exact-SQL, SQL-shape, or near-question overlap. The 400-row final file is mode `0600` in a private output directory; do not inspect it for model selection.
+
+Measured training sequence lengths are prompt p95 803, completion p95 74, total p95 861 tokens; the train maximum is 1,021 tokens. Validation and final maxima are 914 and 994 tokens. A 1,024-token maximum therefore retains every selected example without truncation. Exclusions are recorded per source record: token limit (184/43/60 for train/validation/final), bounded reference budget (5/6/5, covering time/step/result limits), one train SQLite execution error, 39 train cross-partition duplicate conflicts, and 10 within-database duplicate questions. Remaining examples are marked `selection_budget` because they fell outside the requested subset size.
+
+### Frozen SQL evaluation protocol
+
+[`configs/spider1-eval-protocol.json`](configs/spider1-eval-protocol.json), SHA-256 `ea33ce20a2d973bdbe4827acb7fc8f8ed6c199612bbe1784877f43614918e655`, binds to the prepared manifest above. Compare the base and adapter on identical prompts using greedy decoding, `enable_thinking=false`, and at most 256 generated tokens. The evaluator separately reports strict SQL-only output, parse success, execution success, query-result correctness, one-fence diagnostic correctness, and failure categories. Unordered rows are compared as multisets with duplicate counts; ordered references require exact row order; NULLs and integers compare exactly, and finite floats use the frozen tolerances. A tied `ORDER BY` may receive a conservative order-mismatch result if its tied rows are returned in another valid order.
+
+Frozen candidate gates are at least 90% strict SQL-only outputs, 80% parse success, 80% read-only execution success, and a paired result-correctness gain of at least five percentage points over the unmodified base. Use validation for selection. Final evaluation requires an explicit candidate hash and protocol hash; evaluate it only after candidate selection is closed, and do not tune from the final result. `--database-root` is `data/raw/spider1/spider_data/database` for validation and `data/raw/spider1/spider_data/test_database` for final. This subset's SQLite execution score is not official Spider test-suite accuracy. No base or adapter candidate has been evaluated against this protocol yet.
+
+Predictions supplied to `sql_evaluate` are UTF-8 JSONL objects with the prepared `id` and the untouched raw decoded string in `prediction`. First score the base, then compare the adapter report with the base report:
+
+```sh
+mkdir -p outputs/spider1-eval
+PYTHONPATH=src .venv-gemma4/bin/python -m domain_slm.sql_evaluate \
+  --prepared outputs/spider1-sql-v2 \
+  --database-root data/raw/spider1/spider_data/database \
+  --predictions outputs/spider1-eval/base-validation.jsonl \
+  --protocol configs/spider1-eval-protocol.json \
+  --candidate artifacts/gemma4-e4b-4bit/model.safetensors \
+  --candidate-sha256 "$(shasum -a 256 artifacts/gemma4-e4b-4bit/model.safetensors | cut -d ' ' -f 1)" \
+  --output outputs/spider1-eval/base-validation-report.json
+
+PYTHONPATH=src .venv-gemma4/bin/python -m domain_slm.sql_evaluate \
+  --prepared outputs/spider1-sql-v2 \
+  --database-root data/raw/spider1/spider_data/database \
+  --predictions outputs/spider1-eval/adapter-validation.jsonl \
+  --protocol configs/spider1-eval-protocol.json \
+  --candidate outputs/spider1-text2sql-lora/adapters.safetensors \
+  --candidate-sha256 "$(shasum -a 256 outputs/spider1-text2sql-lora/adapters.safetensors | cut -d ' ' -f 1)" \
+  --baseline-report outputs/spider1-eval/base-validation-report.json \
+  --output outputs/spider1-eval/adapter-validation-report.json
+```
+
+Only after final candidate selection is closed, repeat for the private `final` partition with `--database-root data/raw/spider1/spider_data/test_database --split final --allow-final`, plus the frozen candidate file digest and the protocol file digest via `--candidate-sha256` and `--protocol-sha256`. The base report is scored once with the same command; the candidate report uses `--baseline-report` to produce the paired gate. Do not use these results to select another candidate.
+
+### Proposed first complete LoRA run
+
+Start with the verified 4-bit affine base, MLX-LM's supported rank-8/scale-20 LoRA defaults across all linear modules in the last 16 of Gemma 4's 42 text layers, 1,024 maximum sequence length, batch size 1, gradient accumulation 4, and gradient checkpointing. Use the exact assistant-only boundaries verified by the Spider preparation code. Start at learning rate `1e-5` for three passes over 800 examples (about 600 optimizer updates at effective batch 4), selecting only on the 300 validation cases. The prior smoke peak was 4.24 GiB at 256 tokens and two adapted layers; it does not predict the 1,024-token run's peak, so record and check memory before completing the full run.
 
 ## Run the Gemma 4 backend smoke test
 

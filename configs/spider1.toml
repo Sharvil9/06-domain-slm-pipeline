@@ -1,0 +1,25 @@
+[dataset]
+format = "spider1"
+archive = "../data/raw/spider1/spider_data.zip"
+root = "../data/raw/spider1/spider_data"
+archive_sha256 = "00636695dabed6b5f4b8328a16b13e069a2f16591d5efcce57660669c85b121b"
+archive_acquired_from = "https://huggingface.co/datasets/HAL-9001/spider-databases/resolve/4a01bbac6520cd35b216db9e1724e5e1ada60aa4/spider_data.zip"
+archive_acquisition_revision = "4a01bbac6520cd35b216db9e1724e5e1ada60aa4"
+source = "https://yale-lily.github.io/spider"
+archive_source = "https://drive.google.com/file/d/1403EGqzIDoHMdQF4c9Bkyl7dZLZ5Wt6J/view"
+release = "Spider 1.0 author archive with the test release announced 2024-02-05"
+license = "CC BY-SA 4.0"
+license_url = "https://creativecommons.org/licenses/by-sa/4.0/"
+citation = "Tao Yu et al. (2018), Spider: A Large-Scale Human-Labeled Dataset for Complex and Cross-Domain Semantic Parsing and Text-to-SQL. https://aclanthology.org/D18-1425/"
+
+[selection]
+seed = 42
+train = 800
+validation = 300
+final = 400
+max_tokens = 1024
+max_completion_tokens = 256
+validation_budget_seconds = 900
+
+[tokenizer]
+converted_base = "../artifacts/gemma4-e4b-4bit"

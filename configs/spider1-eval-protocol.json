@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "protocol_id": "project06-spider1-local-execution-v1",
+  "prepared_manifest_sha256": "f9852c4627049a4b6a012a46a462db580d0675808d33e48b8706230e1df1cf45",
+  "dataset": {
+    "name": "Spider 1.0",
+    "archive_sha256": "00636695dabed6b5f4b8328a16b13e069a2f16591d5efcce57660669c85b121b",
+    "split_sizes": {"train": 800, "validation": 300, "final": 400},
+    "final_split_policy": "Use only after validation selection is complete and the base/candidate artifacts and this protocol are frozen. Do not tune from final results."
+  },
+  "model": {
+    "repo_id": "google/gemma-4-E4B-it",
+    "revision": "ee0ef6023621cff504d758262d4e04895a5af4a2",
+    "converted_base_quantization": {"bits": 4, "group_size": 64, "mode": "affine"},
+    "conversion_receipt_sha256": "9a0fde9bb13be9ffeab6aaeba39b4241b16bdfa605c13ee35acecbb38b6f5d25"
+  },
+  "generation": {
+    "strategy": "greedy",
+    "temperature": 0.0,
+    "max_new_tokens": 256,
+    "enable_thinking": false,
+    "prompt_source": "exact prepared user message",
+    "base_and_adapter_must_share_prompts_and_decoding": true
+  },
+  "output_scoring": {
+    "strict_sql_only": "Raw output must contain one SQLite SELECT/WITH statement and no Markdown, prose, or comments. Leading/trailing whitespace is ignored.",
+    "fence_diagnostic": "Separately extract exactly one whole-output sql/sqlite/unlabelled Markdown fence. The diagnostic never changes the strict raw score.",
+    "parse_and_execution": "Compile with bounded read-only SQLite EXPLAIN, then execute under the same database, authorization, instruction, time, row, and result-size limits.",
+    "ordering": "Require exact row sequence when the reference has a top-level ORDER BY. Otherwise compare result rows as a multiset, preserving duplicates. Strict ordered comparison can conservatively count a different order among tied keys as an order mismatch.",
+    "values": "Column count must match; NULL and integer values compare exactly; finite floats use the tolerances below; duplicate rows are matched one-to-one."
+  },
+  "result_comparison": {
+    "relative_float_tolerance": 1e-7,
+    "absolute_float_tolerance": 1e-9
+  },
+  "quality_criteria": {
+    "strict_sql_only_rate_min": 0.9,
+    "strict_parse_rate_min": 0.8,
+    "strict_execution_rate_min": 0.8,
+    "paired_result_accuracy_delta_min": 0.05,
+    "rationale": "A candidate must return raw SQL at least 90% of the time, parse and execute at least 80% of examples, and improve paired result correctness by at least five percentage points over the unmodified base. The delta equals at least 15 additional correct cases on validation and 20 on final. These are preregistered local experiment gates, not official Spider leaderboard thresholds."
+  },
+  "interpretation": "This protocol scores a selected subset by single-database SQLite execution. It is not official Spider test-suite accuracy."
+}

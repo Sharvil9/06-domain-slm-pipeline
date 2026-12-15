@@ -22,6 +22,11 @@ _BLOCKED_FUNCTIONS = {
     "load_extension", "readfile", "writefile", "random", "randomblob",
     "changes", "last_insert_rowid", "total_changes",
 }
+_SQL_TOKEN = re.compile(
+    r"--[^\n]*|/\*[\s\S]*?\*/|'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|"
+    r"`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*|[^\s]"
+)
+_CLOCK_FUNCTIONS = {"date", "time", "datetime", "julianday", "unixepoch", "strftime"}
 _MAX_CONFIG_BYTES = 128 * 1024
 _MAX_EXAMPLE_BYTES = 2 * 1024 * 1024
 _MAX_DATABASE_BYTES = 1024 * 1024
@@ -34,6 +39,7 @@ _MAX_QUERY_CHARS = 8192
 _MAX_SCHEMA_PROMPT_CHARS = 32768
 _MAX_RESULT_ROWS = 500
 _MAX_RESULT_BYTES = 256 * 1024
+_MAX_SQLITE_DATABASE_BYTES = 512 * 1024**2
 _MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 _MAX_SQL_STEPS = 200_000
 _SQL_TIMEOUT_SECONDS = 0.5
@@ -128,67 +134,171 @@ def _schema_prompt(tables):
     return prompt
 
 
+class SqlExecutionError(ValueError):
+    def __init__(self, category, message):
+        super().__init__(message)
+        self.category = category
+
+
+def _uses_nondeterministic_clock(sql):
+    tokens = [token for token in _SQL_TOKEN.findall(sql)
+              if not token.startswith(("--", "/*"))]
+    for index, token in enumerate(tokens):
+        name = token.casefold()
+        if name in {"current_time", "current_date", "current_timestamp"}:
+            return True
+        if token[:1] in {"'", '"'} and token[1:-1].casefold() in {"now", "localtime", "utc"}:
+            return True
+        if name not in _CLOCK_FUNCTIONS or index + 1 >= len(tokens) or tokens[index + 1] != "(":
+            continue
+        depth = 0
+        commas = 0
+        has_argument = False
+        for argument in tokens[index + 2:]:
+            if argument == "(":
+                depth += 1
+                has_argument = True
+            elif argument == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+                has_argument = True
+            elif depth == 0 and argument == ",":
+                commas += 1
+            else:
+                has_argument = True
+        if not has_argument or (name == "strftime" and commas == 0):
+            return True
+    return False
+
+
+def _restricted_query(connection, allowed_tables, sql, *, total_deadline=None,
+                      explain=False, max_rows=_MAX_RESULT_ROWS):
+    if not isinstance(sql, str) or not sql.strip() or len(sql) > _MAX_QUERY_CHARS:
+        raise SqlExecutionError("unsupported_or_unsafe", "SQL reference must contain 1–8192 characters")
+    # Do not score time-dependent expressions against a fixed snapshot.
+    if _uses_nondeterministic_clock(sql):
+        raise SqlExecutionError("unsupported_or_unsafe", "clock-dependent SQL is outside the protocol")
+    connection.execute("PRAGMA query_only = ON")
+    allowed_tables = {name.casefold() for name in allowed_tables}
+    allowed_actions = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION,
+                       getattr(sqlite3, "SQLITE_RECURSIVE", -1)}
+    denied = False
+
+    def authorize(action, arg1, arg2, database, trigger):
+        nonlocal denied
+        deny = action not in allowed_actions
+        if action == sqlite3.SQLITE_READ:
+            # SQLite can report NULL for the database on implicit rowid reads.
+            deny = database not in (None, "main") or (arg1 or "").casefold() not in allowed_tables
+        if action == sqlite3.SQLITE_FUNCTION:
+            deny = (arg2 or arg1 or "").casefold() in _BLOCKED_FUNCTIONS
+        denied |= deny
+        return sqlite3.SQLITE_DENY if deny else sqlite3.SQLITE_OK
+
+    deadline = time.monotonic() + _SQL_TIMEOUT_SECONDS
+    if total_deadline is not None:
+        deadline = min(deadline, total_deadline)
+    steps = 0
+
+    def interrupt_if_over_budget():
+        nonlocal steps
+        steps += 1000
+        return int(steps > _MAX_SQL_STEPS or time.monotonic() >= deadline)
+
+    connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MAX_RESULT_BYTES)
+    connection.set_authorizer(authorize)
+    connection.set_progress_handler(interrupt_if_over_budget, 1000)
+    if time.monotonic() >= deadline:
+        raise SqlExecutionError("budget", "total SQL validation budget exceeded")
+    try:
+        cursor = connection.execute("EXPLAIN " + sql if explain else sql)
+        if not cursor.description:
+            raise SqlExecutionError("unsupported_or_unsafe", "statement did not return a result")
+        if explain:
+            return 0, []
+        result = []
+        remaining_bytes = _MAX_RESULT_BYTES
+        for row in cursor:
+            if len(result) >= max_rows:
+                raise SqlExecutionError("budget", "SQL reference exceeded the result-row limit")
+            remaining_bytes -= len(_canonical_json(row)) + 1
+            if remaining_bytes < 0 or time.monotonic() >= deadline:
+                raise SqlExecutionError("budget", "SQL reference exceeded the size or time budget")
+            result.append(row)
+        return len(cursor.description), result
+    except sqlite3.Error as exc:
+        code = getattr(exc, "sqlite_errorcode", None)
+        info = str(exc)
+        if denied or code in {sqlite3.SQLITE_AUTH, sqlite3.SQLITE_READONLY}:
+            category = "unsupported_or_unsafe"
+        elif code in {sqlite3.SQLITE_INTERRUPT, sqlite3.SQLITE_TOOBIG, sqlite3.SQLITE_NOMEM}:
+            category = "budget"
+        elif any(x in info for x in ("syntax error", "incomplete input", "unrecognized token")):
+            category = "syntax"
+        elif isinstance(exc, sqlite3.ProgrammingError) and "one statement" in info:
+            category = "syntax"
+        else:
+            category = "execution"
+        raise SqlExecutionError(category, f"SQL reference was rejected or failed ({type(exc).__name__})") from None
+    except SqlExecutionError:
+        raise
+    except ValueError:
+        raise SqlExecutionError("unsupported_or_unsafe", "SQL result is not finite JSON data") from None
+
+
+def _open_sqlite(database_path):
+    path = Path(database_path)
+    if not path.is_file() or not 0 < path.stat().st_size <= _MAX_SQLITE_DATABASE_BYTES:
+        raise SqlExecutionError("budget", "SQLite database is missing, empty, or beyond 512 MiB")
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    connection.execute("PRAGMA trusted_schema = OFF")
+    # SQLite may spill temporary work to its own files rather than unbounded RAM.
+    connection.execute("PRAGMA temp_store = FILE")
+    return connection
+
+
+def sqlite_schema(database_path):
+    """Return public user-table DDL straight from the read-only SQLite snapshot."""
+    connection = _open_sqlite(database_path)
+    try:
+        tables = {row[1] for row in connection.execute("PRAGMA table_list")
+                  if row[0] == "main" and row[2] == "table" and not row[1].startswith("sqlite_")}
+        schema = [(name, ddl) for name, ddl in connection.execute(
+            "SELECT name, sql FROM sqlite_schema WHERE type = 'table' ORDER BY name"
+        ) if name in tables]
+        if not schema or any(not ddl for _, ddl in schema):
+            raise SqlExecutionError("unsupported_or_unsafe", "database has no usable schema")
+        return schema
+    finally:
+        connection.close()
+
+
+def execute_sqlite(database_path, sql, *, explain=False):
+    """Run or compile one bounded read-only SQL query against a Spider SQLite file."""
+    tables = [name for name, _ in sqlite_schema(database_path)]
+    connection = _open_sqlite(database_path)
+    try:
+        return _restricted_query(connection, tables, sql, explain=explain)
+    finally:
+        connection.close()
+
+
 def execute_reference(database_spec, sql, *, total_deadline=None):
     """Run one bounded SELECT against a fixture-only, read-only SQLite DB."""
-    if not isinstance(sql, str) or not sql.strip() or len(sql) > _MAX_QUERY_CHARS:
-        raise ValueError("SQL reference must contain 1–8192 characters")
-    if total_deadline is not None and time.monotonic() >= total_deadline:
-        raise ValueError("total SQL validation budget exceeded")
     tables = _schema_tables("reference", database_spec)
     connection = sqlite3.connect(":memory:")
-    allowed_tables = {table[0] for table in tables}
     try:
         connection.execute("PRAGMA trusted_schema = OFF")
         connection.execute("PRAGMA temp_store = MEMORY")
-        for table_name, quoted_table, columns, rows, statement in tables:
+        for _, quoted_table, columns, rows, statement in tables:
             connection.execute(statement)
             if rows:
                 placeholders = ", ".join("?" for _ in columns)
-                connection.executemany(
-                    f"INSERT INTO {quoted_table} VALUES ({placeholders})", rows,
-                )
-        connection.execute("PRAGMA query_only = ON")
-
-        allowed_actions = {
-            sqlite3.SQLITE_SELECT,
-            sqlite3.SQLITE_READ,
-            sqlite3.SQLITE_FUNCTION,
-            getattr(sqlite3, "SQLITE_RECURSIVE", -1),
-        }
-        def authorize(action, arg1, arg2, database, trigger):
-            if action == sqlite3.SQLITE_READ:
-                return sqlite3.SQLITE_OK if arg1 in allowed_tables else sqlite3.SQLITE_DENY
-            if action == sqlite3.SQLITE_FUNCTION:
-                function = (arg2 or arg1 or "").casefold()
-                if function in _BLOCKED_FUNCTIONS:
-                    return sqlite3.SQLITE_DENY
-            return sqlite3.SQLITE_OK if action in allowed_actions else sqlite3.SQLITE_DENY
-
-        connection.set_authorizer(authorize)
-        deadline = time.monotonic() + _SQL_TIMEOUT_SECONDS
-        if total_deadline is not None:
-            deadline = min(deadline, total_deadline)
-        steps = [0]
-
-        def interrupt_if_over_budget():
-            steps[0] += 1000
-            return int(steps[0] > _MAX_SQL_STEPS or time.monotonic() > deadline)
-
-        connection.set_progress_handler(interrupt_if_over_budget, 1000)
-        if total_deadline is not None and time.monotonic() >= total_deadline:
-            raise ValueError("total SQL validation budget exceeded")
-        cursor = connection.execute(sql)
-        rows = cursor.fetchmany(_MAX_RESULT_ROWS + 1)
-        if total_deadline is not None and time.monotonic() >= total_deadline:
-            raise ValueError("total SQL validation budget exceeded")
-        if len(rows) > _MAX_RESULT_ROWS:
-            raise ValueError("SQL reference exceeded the result-row limit")
-        values = [list(row) for row in rows]
-        if len(_canonical_json(values)) > _MAX_RESULT_BYTES:
-            raise ValueError("SQL reference exceeded the result-size limit")
-        return values
-    except sqlite3.Error as exc:
-        raise ValueError(f"SQL reference was rejected or failed ({type(exc).__name__})") from None
+                connection.executemany(f"INSERT INTO {quoted_table} VALUES ({placeholders})", rows)
+        _, result = _restricted_query(connection, [table[0] for table in tables], sql,
+                                      total_deadline=total_deadline, max_rows=_MAX_RESULT_ROWS)
+        return [list(row) for row in result]
     finally:
         connection.close()
 
@@ -365,7 +475,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     try:
-        prepare_sql(args.config, args.output)
+        config = Path(args.config).resolve()
+        settings = tomllib.loads(_read_limited(config, _MAX_CONFIG_BYTES).decode("utf-8"))
+        if settings.get("dataset", {}).get("format") == "spider1":
+            from .spider_prepare import prepare_spider
+            prepare_spider(config, args.output, settings)
+        else:
+            prepare_sql(config, args.output)
     except (OSError, ValueError, KeyError, TypeError, UnicodeError, tomllib.TOMLDecodeError) as exc:
         LOG.error("SQL preparation failed: %s", exc)
         return 2
