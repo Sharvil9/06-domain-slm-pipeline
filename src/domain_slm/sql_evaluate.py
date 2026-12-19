@@ -243,6 +243,10 @@ def evaluate(prepared, database_root, predictions, protocol_path, *, split="vali
 
     databases = {}
     results, failure_counts, diagnostic_failures, counts = {}, Counter(), Counter(), Counter()
+    grouped = {
+        "complexity": {},
+        "database": {},
+    }
     for identifier, row in gold.items():
         db_id = row["db_id"]
         if not isinstance(db_id, str) or not _DB_ID.fullmatch(db_id):
@@ -261,7 +265,10 @@ def evaluate(prepared, database_root, predictions, protocol_path, *, split="vali
             raise ValueError(f"reference results differ from preparation for id {identifier}")
         score = score_prediction(database, sql, proposed[identifier]["prediction"], reference,
                                  relative, absolute)
-        results[identifier] = score
+        complexity = row.get("complexity", "unspecified")
+        if not isinstance(complexity, str) or not complexity:
+            raise ValueError(f"missing or invalid local complexity stratum for id {identifier}")
+        results[identifier] = {"db_id": db_id, "complexity": complexity, **score}
         raw, fence = score["raw"], score["fence"]
         if raw["failure"]:
             failure_counts[raw["failure"]] += 1
@@ -273,6 +280,40 @@ def evaluate(prepared, database_root, predictions, protocol_path, *, split="vali
             counts[f"strict_{metric}"] += raw[metric]
             counts[f"diagnostic_{metric}"] += raw[metric] or bool(fence and fence[metric])
         counts["fence_extracted"] += fence is not None
+        diagnostic = fence or raw
+        metric_values = {
+            "strict_sql_only": bool(score["strict_sql_only"]),
+            "strict_parsed": bool(raw["parsed"]),
+            "strict_executed": bool(raw["executed"]),
+            "strict_correct": bool(raw["correct"]),
+            "diagnostic_parsed": bool(diagnostic["parsed"]),
+            "diagnostic_executed": bool(diagnostic["executed"]),
+            "diagnostic_correct": bool(diagnostic["correct"]),
+        }
+        for dimension, group_name in (("complexity", complexity), ("database", db_id)):
+            group = grouped[dimension].setdefault(group_name, {
+                "examples": 0, "counts": Counter(), "strict_failure_counts": Counter(),
+                "diagnostic_failure_counts": Counter(),
+            })
+            group["examples"] += 1
+            group["counts"].update(metric_values)
+            if raw["failure"]:
+                group["strict_failure_counts"][raw["failure"]] += 1
+            if diagnostic["failure"]:
+                group["diagnostic_failure_counts"][diagnostic["failure"]] += 1
+
+    strata = {}
+    for dimension, groups in grouped.items():
+        strata[dimension] = {}
+        for name, group in sorted(groups.items()):
+            group_counts = dict(sorted(group["counts"].items()))
+            strata[dimension][name] = {
+                "examples": group["examples"],
+                "counts": group_counts,
+                "rates": {key: value / group["examples"] for key, value in group_counts.items()},
+                "strict_failure_counts": dict(sorted(group["strict_failure_counts"].items())),
+                "diagnostic_failure_counts": dict(sorted(group["diagnostic_failure_counts"].items())),
+            }
 
     return {
         "schema_version": 1, "split": split, "examples": len(gold),
@@ -284,6 +325,7 @@ def evaluate(prepared, database_root, predictions, protocol_path, *, split="vali
         "rates": {key: value / len(gold) for key, value in sorted(counts.items())},
         "strict_failure_counts": dict(sorted(failure_counts.items())),
         "diagnostic_failure_counts": dict(sorted(diagnostic_failures.items())),
+        "strata": strata,
         "per_example": results,
     }
 
@@ -302,6 +344,10 @@ def compare_reports(baseline, candidate, criteria):
         raise ValueError("baseline and candidate reports have different per-example coverage")
 
     paired = Counter()
+    strata = {"complexity": {}, "database": {}}
+
+    def diagnostic_correct(row):
+        return bool(row["raw"]["correct"] or (row["fence"] and row["fence"]["correct"]))
 
     def metric_value(row, name):
         if name == "strict_sql_only":
@@ -313,8 +359,13 @@ def compare_reports(baseline, candidate, criteria):
         return row["raw"][name.removeprefix("strict_")]
 
     for identifier in before:
-        base_result = before[identifier]["raw"]["correct"]
-        candidate_result = after[identifier]["raw"]["correct"]
+        base_row, candidate_row = before[identifier], after[identifier]
+        if (base_row.get("db_id", "unspecified"), base_row.get("complexity", "unspecified")) != (
+            candidate_row.get("db_id", "unspecified"), candidate_row.get("complexity", "unspecified")
+        ):
+            raise ValueError("paired reports disagree on prepared database or complexity metadata")
+        base_result = base_row["raw"]["correct"]
+        candidate_result = candidate_row["raw"]["correct"]
         if candidate_result and not base_result:
             paired["candidate_wins"] += 1
         elif base_result and not candidate_result:
@@ -323,10 +374,38 @@ def compare_reports(baseline, candidate, criteria):
             paired["ties"] += 1
         for metric in ("strict_sql_only", "strict_parsed", "strict_executed", "strict_correct",
                        "diagnostic_correct"):
-            before_value = metric_value(before[identifier], metric)
-            after_value = metric_value(after[identifier], metric)
+            before_value = metric_value(base_row, metric)
+            after_value = metric_value(candidate_row, metric)
             paired[f"{metric}_candidate_wins"] += bool(after_value and not before_value)
             paired[f"{metric}_candidate_losses"] += bool(before_value and not after_value)
+        base_diagnostic = diagnostic_correct(base_row)
+        candidate_diagnostic = diagnostic_correct(candidate_row)
+        if candidate_diagnostic and not base_diagnostic:
+            paired["diagnostic_result_candidate_wins"] += 1
+        elif base_diagnostic and not candidate_diagnostic:
+            paired["diagnostic_result_candidate_losses"] += 1
+        else:
+            paired["diagnostic_result_ties"] += 1
+        for dimension, group_name in ((
+            "complexity", base_row.get("complexity", "unspecified")
+        ), ("database", base_row.get("db_id", "unspecified"))):
+            group = strata[dimension].setdefault(group_name, {
+                "examples": 0, "strict_wins": 0, "strict_losses": 0, "strict_ties": 0,
+                "diagnostic_wins": 0, "diagnostic_losses": 0, "diagnostic_ties": 0,
+            })
+            group["examples"] += 1
+            if candidate_result and not base_result:
+                group["strict_wins"] += 1
+            elif base_result and not candidate_result:
+                group["strict_losses"] += 1
+            else:
+                group["strict_ties"] += 1
+            if candidate_diagnostic and not base_diagnostic:
+                group["diagnostic_wins"] += 1
+            elif base_diagnostic and not candidate_diagnostic:
+                group["diagnostic_losses"] += 1
+            else:
+                group["diagnostic_ties"] += 1
 
     examples = len(before)
     delta = (paired["candidate_wins"] - paired["candidate_losses"]) / examples
@@ -342,7 +421,27 @@ def compare_reports(baseline, candidate, criteria):
             "ties": paired["ties"],
             "paired_delta": delta,
         },
+        "diagnostic_correctness": {
+            "baseline_rate": baseline["rates"].get("diagnostic_correct", baseline["rates"]["strict_correct"]),
+            "candidate_rate": candidate["rates"].get("diagnostic_correct", candidate["rates"]["strict_correct"]),
+            "candidate_wins": paired["diagnostic_result_candidate_wins"],
+            "candidate_losses": paired["diagnostic_result_candidate_losses"],
+            "ties": paired["diagnostic_result_ties"],
+            "paired_delta": (paired["diagnostic_result_candidate_wins"]
+                             - paired["diagnostic_result_candidate_losses"]) / examples,
+        },
         "paired_outcomes": dict(sorted(paired.items())),
+        "strata_comparison": {
+            dimension: {
+                name: {
+                    **counts,
+                    "strict_paired_delta": (counts["strict_wins"] - counts["strict_losses"]) / counts["examples"],
+                    "diagnostic_paired_delta": (counts["diagnostic_wins"] - counts["diagnostic_losses"]) / counts["examples"],
+                }
+                for name, counts in sorted(groups.items())
+            }
+            for dimension, groups in strata.items()
+        },
     }
     if criteria is not None:
         gates = {

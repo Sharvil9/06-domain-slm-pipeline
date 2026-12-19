@@ -92,37 +92,61 @@ Measured training sequence lengths are prompt p95 803, completion p95 74, total 
 
 [`configs/spider1-eval-protocol.json`](configs/spider1-eval-protocol.json), SHA-256 `ea33ce20a2d973bdbe4827acb7fc8f8ed6c199612bbe1784877f43614918e655`, binds to the prepared manifest above. Compare the base and adapter on identical prompts using greedy decoding, `enable_thinking=false`, and at most 256 generated tokens. The evaluator separately reports strict SQL-only output, parse success, execution success, query-result correctness, one-fence diagnostic correctness, and failure categories. Unordered rows are compared as multisets with duplicate counts; ordered references require exact row order; NULLs and integers compare exactly, and finite floats use the frozen tolerances. A tied `ORDER BY` may receive a conservative order-mismatch result if its tied rows are returned in another valid order.
 
-Frozen candidate gates are at least 90% strict SQL-only outputs, 80% parse success, 80% read-only execution success, and a paired result-correctness gain of at least five percentage points over the unmodified base. Use validation for selection. Final evaluation requires an explicit candidate hash and protocol hash; evaluate it only after candidate selection is closed, and do not tune from the final result. `--database-root` is `data/raw/spider1/spider_data/database` for validation and `data/raw/spider1/spider_data/test_database` for final. This subset's SQLite execution score is not official Spider test-suite accuracy. No base or adapter candidate has been evaluated against this protocol yet.
+Frozen candidate gates are at least 90% strict SQL-only outputs, 80% parse success, 80% read-only execution success, and a paired result-correctness gain of at least five percentage points over the unmodified base. Use validation for selection. Final evaluation requires an explicit candidate hash and protocol hash; evaluate it only after candidate selection is closed, and do not tune from the final result. `--database-root` is `data/raw/spider1/spider_data/database` for validation and `data/raw/spider1/spider_data/test_database` for final. This subset's SQLite execution score is not official Spider test-suite accuracy.
 
 Predictions supplied to `sql_evaluate` are UTF-8 JSONL objects with the prepared `id` and the untouched raw decoded string in `prediction`. First score the base, then compare the adapter report with the base report:
 
 ```sh
-mkdir -p outputs/spider1-eval
-PYTHONPATH=src .venv-gemma4/bin/python -m domain_slm.sql_evaluate \
-  --prepared outputs/spider1-sql-v2 \
-  --database-root data/raw/spider1/spider_data/database \
-  --predictions outputs/spider1-eval/base-validation.jsonl \
-  --protocol configs/spider1-eval-protocol.json \
-  --candidate artifacts/gemma4-e4b-4bit/model.safetensors \
-  --candidate-sha256 "$(shasum -a 256 artifacts/gemma4-e4b-4bit/model.safetensors | cut -d ' ' -f 1)" \
-  --output outputs/spider1-eval/base-validation-report.json
+PYTHONPATH=src .venv-gemma4/bin/python -m domain_slm.spider_generate \
+  --mode base --split validation --output outputs/spider1-text2sql/base-validation.jsonl
 
 PYTHONPATH=src .venv-gemma4/bin/python -m domain_slm.sql_evaluate \
   --prepared outputs/spider1-sql-v2 \
   --database-root data/raw/spider1/spider_data/database \
-  --predictions outputs/spider1-eval/adapter-validation.jsonl \
+  --predictions outputs/spider1-text2sql/base-validation.jsonl \
   --protocol configs/spider1-eval-protocol.json \
-  --candidate outputs/spider1-text2sql-lora/adapters.safetensors \
-  --candidate-sha256 "$(shasum -a 256 outputs/spider1-text2sql-lora/adapters.safetensors | cut -d ' ' -f 1)" \
-  --baseline-report outputs/spider1-eval/base-validation-report.json \
-  --output outputs/spider1-eval/adapter-validation-report.json
+  --candidate artifacts/gemma4-e4b-4bit/conversion.json \
+  --candidate-sha256 9a0fde9bb13be9ffeab6aaeba39b4241b16bdfa605c13ee35acecbb38b6f5d25 \
+  --output outputs/spider1-text2sql/base-validation-report.json
+
+PYTHONPATH=src .venv-gemma4/bin/python -m domain_slm.spider_generate \
+  --mode adapter --adapter outputs/spider1-text2sql-recovered --split validation \
+  --output outputs/spider1-text2sql/adapter-validation.jsonl
+
+PYTHONPATH=src .venv-gemma4/bin/python -m domain_slm.sql_evaluate \
+  --prepared outputs/spider1-sql-v2 \
+  --database-root data/raw/spider1/spider_data/database \
+  --predictions outputs/spider1-text2sql/adapter-validation.jsonl \
+  --protocol configs/spider1-eval-protocol.json \
+  --candidate outputs/spider1-text2sql-recovered/adapters.safetensors \
+  --candidate-sha256 "$(shasum -a 256 outputs/spider1-text2sql-recovered/adapters.safetensors | cut -d ' ' -f 1)" \
+  --baseline-report outputs/spider1-text2sql/base-validation-report.json \
+  --output outputs/spider1-text2sql/adapter-validation-report.json
 ```
 
 Only after final candidate selection is closed, repeat for the private `final` partition with `--database-root data/raw/spider1/spider_data/test_database --split final --allow-final`, plus the frozen candidate file digest and the protocol file digest via `--candidate-sha256` and `--protocol-sha256`. The base report is scored once with the same command; the candidate report uses `--baseline-report` to produce the paired gate. Do not use these results to select another candidate.
 
-### Proposed first complete LoRA run
+### First complete LoRA run
 
-Start with the verified 4-bit affine base, MLX-LM's supported rank-8/scale-20 LoRA defaults across all linear modules in the last 16 of Gemma 4's 42 text layers, 1,024 maximum sequence length, batch size 1, gradient accumulation 4, and gradient checkpointing. Use the exact assistant-only boundaries verified by the Spider preparation code. Start at learning rate `1e-5` for three passes over 800 examples (about 600 optimizer updates at effective batch 4), selecting only on the 300 validation cases. The prior smoke peak was 4.24 GiB at 256 tokens and two adapted layers; it does not predict the 1,024-token run's peak, so record and check memory before completing the full run.
+The experiment uses the verified 4-bit affine base, rank-8/scale-20 LoRA across supported linear modules in the last 16 of 42 text layers, a 1,024-token maximum, batch size 1, accumulation 4, gradient checkpointing, and constant Adam learning rate `1e-5`. Three passes over 800 examples give 2,400 microbatches and 600 updates. The training audit checks every train and validation token sequence and assistant mask against both the native MLX-LM dataset and the Gemma template. The pilot uses the 16 longest training examples.
+
+<!-- spider-experiment:start -->
+The recovered run completed 600 Adam updates over 2,400 microbatches. On the same 300 validation cases, strict SQL correctness was 1.3% for the base and 73.7% for the adapter; fence diagnostic correctness was 73.3% and 73.7%. The frozen quality gate passed. See [the compact receipt](evidence/spider1-text2sql/experiment.json). The private final split was not opened.
+<!-- spider-experiment:end -->
+
+Use new output directories for each run. The original interrupted run is preserved. Recovery verifies replayed losses and the original adapter snapshots before continuing; it stops if they differ. A future interruption can resume from a complete `checkpoint-*` directory, including optimizer state. A fresh run does not need the interrupted artifacts:
+
+```sh
+PYTHONPATH=src .venv-gemma4/bin/python -m domain_slm.spider_train audit --audit outputs/new-mask-audit.json
+PYTHONPATH=src .venv-gemma4/bin/python -m domain_slm.spider_recover --fresh \
+  --audit outputs/new-mask-audit.json --run-dir outputs/spider1-text2sql-new
+# To resume a stopped run, choose a new directory and its latest complete checkpoint:
+PYTHONPATH=src .venv-gemma4/bin/python -m domain_slm.spider_recover --fresh \
+  --audit outputs/new-mask-audit.json --resume-state outputs/spider1-text2sql-new/checkpoint-0000200 \
+  --run-dir outputs/spider1-text2sql-new-resumed
+```
+
+For the original interrupted run, omit `--fresh` and supply `--source outputs/spider1-text2sql-full`. The default audit is `evidence/spider1-text2sql/mask-audit.json`; use that audit for the recorded recovery. `spider_finish` runs adapter generation and paired validation after a training PID exits with a valid receipt. It never opens the final split.
 
 ## Run the Gemma 4 backend smoke test
 

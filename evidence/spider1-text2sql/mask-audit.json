@@ -1,0 +1,55 @@
+{
+  "aggregate_token_ids_and_offsets_sha256": "384c69a3717516518c6fd39455fb370e2a4fdffccf9654003d5ec30920dfabaa",
+  "dataset_adapter": "mlx_lm.tuner.datasets.ChatDataset(mask_prompt=True)",
+  "final_split_opened": false,
+  "loss_semantics": "default_loss next-token targets with inclusive offsets [prompt_tokens, sequence_tokens-1]",
+  "mlx_lm_version": "0.32.2",
+  "prepared_manifest_declared_final_sha256": "2187c1755d6723b35c22b217829b9aa7b74b98272b9233b1bcae278d32f2db6d",
+  "prepared_manifest_sha256": "f9852c4627049a4b6a012a46a462db580d0675808d33e48b8706230e1df1cf45",
+  "schema_version": 1,
+  "scope": "train_and_validation_only",
+  "splits": {
+    "train": {
+      "assistant_only_masks": 800,
+      "exact_assistant_offsets": 800,
+      "exact_token_sequences": 800,
+      "examples": 800,
+      "max_sequence_tokens": 1021,
+      "mlx_tokenizer_wrapper_exact_examples": 800,
+      "split_sha256": "848d39e4d6ea5b182791d6b3b6e8d16c6f2a172109cfa783b057f278b450cdb2",
+      "supervised_turn_delimiter": "<turn|>\\n",
+      "token_ids_and_offsets_sha256": "776e117228efb688aaf0a8fb9e61c30e9bbfb5fc6e06ecbd9943e0d17fe61cca",
+      "total_input_tokens": 363209,
+      "truncations": 0
+    },
+    "validation": {
+      "assistant_only_masks": 300,
+      "exact_assistant_offsets": 300,
+      "exact_token_sequences": 300,
+      "examples": 300,
+      "max_sequence_tokens": 914,
+      "mlx_tokenizer_wrapper_exact_examples": 300,
+      "split_sha256": "f4ebc679ef75bdb5dff03b37fe201dd7677b89664eb507286db3d60556949c13",
+      "supervised_turn_delimiter": "<turn|>\\n",
+      "token_ids_and_offsets_sha256": "1c848dce1673116c2c8a6bf5a15f480a12e02011ed22af13e80e8d05841a8775",
+      "total_input_tokens": 121551,
+      "truncations": 0
+    }
+  },
+  "status": "passed",
+  "tokenizer": {
+    "conversion_receipt_sha256": "9a0fde9bb13be9ffeab6aaeba39b4241b16bdfa605c13ee35acecbb38b6f5d25",
+    "enable_thinking": false,
+    "file_sha256": {
+      "chat_template.jinja": "0a2c8073c878ab1da004bee933a998606537bbb62016310352c7285c3f01c5b5",
+      "config.json": "3888ffa00a226c6fb8f20603fed45d466afde548565dfe6c936acd043f460ae1",
+      "generation_config.json": "d4226bbe3117d2d253ba4609720ba82c6c4ce4627a9a6ae05387c78983ac03de",
+      "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+      "tokenizer_config.json": "5d2fa655d650e1a8ae3e4245f1f746defa79241ee0c609c3a8a94104ad781870"
+    },
+    "loss_indexing": "inclusive next-token positions; first token index is 1",
+    "model": "google/gemma-4-E4B-it",
+    "revision": "ee0ef6023621cff504d758262d4e04895a5af4a2",
+    "transformers_version": "5.26.0"
+  }
+}

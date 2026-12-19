@@ -4,7 +4,7 @@
 
 Build a reproducible pipeline for adapting a local language model to a narrow task using real parameter-efficient fine-tuning. Preparation, training, baseline and adapter evaluation, quality gates, experiment metadata, artifact registration, and local inference remain separate responsibilities.
 
-The verified implementation covers the synthetic bootstrap examples, the official Spider 1.0 preparation slice, a frozen SQL evaluation protocol, and a minimal genuine Gemma backend proof. No Spider fine-tuning run or task-quality result has been produced.
+The implementation covers the synthetic bootstrap examples, the official Spider 1.0 preparation slice, a frozen SQL evaluation protocol, a genuine Gemma backend proof, and the first Spider LoRA experiment runner. Experiment results are recorded in the status section below.
 
 ## Data and evaluation
 
@@ -24,11 +24,13 @@ The checkpoint is `google/gemma-4-E4B-it` at revision `ee0ef6023621cff504d758262
 
 The proof ran on an Apple M5 with 24 GiB unified memory, macOS 27.2.1, and CPython 3.12.13. The isolated environment used MLX and MLX-LM 0.32.2 with Metal. The previous Linux environment only covered portable checks. Earlier unrelated historical banking artifacts remain unavailable; the GitHub history and Project 06 evidence are preserved.
 
-## Proposed first complete Text-to-SQL run
+## First complete Text-to-SQL run
 
 Start with the existing 4-bit affine base and MLX-LM's rank-8/scale-20 LoRA configuration on all linear modules in the final 16 of Gemma 4's 42 text layers. Use maximum sequence length 1,024, batch size 1, gradient accumulation 4, gradient checkpointing, learning rate `1e-5`, and three epochs over 800 training examples (about 600 updates at effective batch 4). Apply the exact assistant-only token boundaries verified in Spider preparation. Select using validation only.
 
-This is a resource-informed proposal, not a validated training setting. The previous smoke peaked at 4.24 GiB while training 256-token sequences with only two adapted layers; check and record peak memory before completing a full run at 1,024 tokens and 16 layers.
+<!-- spider-experiment:start -->
+The recovered run completed 600 Adam updates over 2,400 microbatches. On the same 300 validation cases, strict SQL correctness was 1.3% for the base and 73.7% for the adapter; fence diagnostic correctness was 73.3% and 73.7%. The frozen quality gate passed. See [the compact receipt](evidence/spider1-text2sql/experiment.json). The private final split was not opened.
+<!-- spider-experiment:end -->
 
 ## Acceptance requirements
 

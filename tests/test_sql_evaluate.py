@@ -74,6 +74,44 @@ class SQLResultTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "same frozen evaluation inputs"):
             compare_reports(baseline, candidate, criteria)
 
+    def test_paired_report_separates_strict_and_fence_diagnostic_results(self):
+        identity = {
+            "split": "validation", "examples": 1,
+            "prepared_manifest_sha256": "manifest", "split_file_sha256": "split",
+            "protocol_sha256": "protocol",
+        }
+        baseline = {
+            **identity, "candidate_sha256": "base", "rates": {
+                "strict_sql_only": 0.0, "strict_parsed": 0.0,
+                "strict_executed": 0.0, "strict_correct": 0.0,
+                "diagnostic_correct": 1.0,
+            },
+            "per_example": {"id": {
+                "db_id": "school", "complexity": "advanced", "strict_sql_only": False,
+                "raw": {"parsed": False, "executed": False, "correct": False,
+                        "failure": "markdown_fence"},
+                "fence": {"parsed": True, "executed": True, "correct": True, "failure": None},
+            }},
+        }
+        candidate = {
+            **identity, "candidate_sha256": "adapter", "rates": {
+                "strict_sql_only": 1.0, "strict_parsed": 1.0,
+                "strict_executed": 1.0, "strict_correct": 1.0,
+                "diagnostic_correct": 1.0,
+            },
+            "per_example": {"id": {
+                "db_id": "school", "complexity": "advanced", "strict_sql_only": True,
+                "raw": {"parsed": True, "executed": True, "correct": True, "failure": None},
+                "fence": None,
+            }},
+        }
+        compared = compare_reports(baseline, candidate, None)
+        self.assertEqual(compared["result_correctness"]["paired_delta"], 1.0)
+        self.assertEqual(compared["diagnostic_correctness"]["paired_delta"], 0.0)
+        group = compared["strata_comparison"]["complexity"]["advanced"]
+        self.assertEqual(group["strict_wins"], 1)
+        self.assertEqual(group["diagnostic_ties"], 1)
+
     def test_unordered_rows_are_a_multiset(self):
         expected = [(1.0, None), (2.0, "b"), (1.0, None)]
         reordered = [expected[1], expected[0], expected[2]]
@@ -157,6 +195,7 @@ class SQLEvaluationTests(unittest.TestCase):
         prepared.mkdir()
         gold = {
             "id": "one", "db_id": "sample",
+            "complexity": "basic",
             "messages": [{"role": "user", "content": "Read values"},
                          {"role": "assistant", "content": self.gold}],
             "reference_result_sha256": hashlib.sha256(_canonical_json(self.reference[1])).hexdigest(),
@@ -180,6 +219,8 @@ class SQLEvaluationTests(unittest.TestCase):
         report = evaluate(prepared, self.database_root, predictions, protocol)
         self.assertEqual(report["rates"]["strict_correct"], 1.0)
         self.assertEqual(report["rates"]["diagnostic_correct"], 1.0)
+        self.assertEqual(report["strata"]["complexity"]["basic"]["examples"], 1)
+        self.assertEqual(report["strata"]["database"]["sample"]["rates"]["strict_correct"], 1.0)
         with self.assertRaisesRegex(ValueError, "explicit unlock"):
             evaluate(prepared, self.database_root, predictions, protocol, split="final")
         with self.assertRaisesRegex(ValueError, "protocol SHA-256 mismatch"):
